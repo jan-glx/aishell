@@ -333,7 +333,7 @@ TOOL_SPECS = [
     dict(name='getFile', title='Get aishell output file', scope=FILES_SCOPE,
          description=('Return a short-lived signed HTTPS download URL for one file located in '
                       '~/output on the aishell server. The filename must be a basename '
-                      'without directories. Download links expire in 5 minutes.'),
+                      'without directories. Download links expire in 24 hours. Treat the URL as a bearer credential.'),
          schema={'type': 'object', 'properties': {
              'filename': {'type': 'string', 'minLength': 1}},
              'required': ['filename'], 'additionalProperties': False},

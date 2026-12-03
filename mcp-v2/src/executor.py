@@ -51,6 +51,8 @@ OPERATIONS = {
 MAX_FRAME = 100_000
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
+DOWNLOAD_URL_TTL_SECONDS = 24 * 60 * 60
+DOWNLOAD_URL_CLOCK_SKEW_SECONDS = 10
 MAX_COMMAND_BYTES = 12_000
 MAX_COMMAND_SECONDS = 65
 MAX_STDOUT_BYTES = 70_000
@@ -400,13 +402,13 @@ def signed_download(config: Configuration, user: Identity, filename: str) -> dic
             os.close(fd)
     finally:
         os.close(dfd)
-    expires = int(time.time()) + 300
+    expires = int(time.time()) + DOWNLOAD_URL_TTL_SECONDS
     signature = hmac.new(config.signing_secret,
                          f'{user.subject}\n{filename}\n{expires}'.encode('utf-8'),
                          hashlib.sha256).hexdigest()
     url = (f'{config.public_download_prefix}/{quote(user.subject,safe="")}/'
            f'{quote(filename,safe="")}?{urlencode({"expires":expires,"signature":signature})}')
-    return {'openaiFileResponse': [url], 'expires_in_seconds': 300,
+    return {'openaiFileResponse': [url], 'expires_in_seconds': DOWNLOAD_URL_TTL_SECONDS,
             'filename': filename, 'unix_user': user.username}
 
 
@@ -527,7 +529,7 @@ class DownloadHandler(http.server.BaseHTTPRequestHandler):
             query = parse_qs(parsed.query, strict_parsing=True)
             expires = int(query['expires'][0])
             signature = query['signature'][0]
-            if expires < time.time() or expires > time.time() + 310:
+            if expires < time.time() or expires > time.time() + DOWNLOAD_URL_TTL_SECONDS + DOWNLOAD_URL_CLOCK_SKEW_SECONDS:
                 raise PermissionError('Expired/invalid expiry')
             expected = hmac.new(cfg.signing_secret,
                 f'{subject}\n{filename}\n{expires}'.encode('utf-8'),hashlib.sha256).hexdigest()

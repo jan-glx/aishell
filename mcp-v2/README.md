@@ -34,7 +34,7 @@ aishell v2 executor (root-owned service)
     - subprocess privilege drop per UID, no caller-controlled username
     - per-user tmux -L aishell-v2 sessions
     - per-user ~/input, ~/output with safe directory access
-    - pinned-TLS OpenAI file fetch, signed 5-minute output downloads
+    - pinned-TLS OpenAI file fetch, signed 24-hour output downloads
        |
        +-- root owner OR individual unprivileged Unix accounts
        +-- localhost:8780 signed downloads (nginx proxy at cutover)
@@ -123,7 +123,7 @@ The command prompts for a separate password, and adds `user:alice` → `alice` t
 - Shell commands: max 12 KB command text, 65-second time limit, ~70 KB output per stream. Use tmux for long jobs.
 - tmux uses the dedicated `-L aishell-v2` socket namespace. **It intentionally does not attach to sessions from the legacy GPT**; migration of old tmux sessions needs a separate operational plan.
 - OpenAI file fetches allow only documented OpenAI file-host patterns, use validated public DNS with pinned TLS server hostname and no HTTP redirects. Limit 16 MiB/file. **Genuine ChatGPT-uploaded file IDs/URLs still need an end-to-end user-interface test.**
-- Signed files: root executor issues HTTPS URLs with 5-minute HMAC expiration at `/mcp-v2/download/...`. Production nginx now proxies that prefix to localhost:8780 with `access_log off` (do not expose URL signatures in logs). Real signed downloads and tampered-signature rejection were tested over public HTTPS.
+- Signed files: root executor issues HTTPS URLs with 24-hour HMAC expiration at `/mcp-v2/download/...`. Production nginx now proxies that prefix to localhost:8780 with `access_log off` (do not expose URL signatures in logs). Real signed downloads and tampered-signature rejection were tested over public HTTPS.
 - **Inline image content (2026-10-12)**: `getFile` returns the existing signed HTTPS URL in `structuredContent` **and** an MCP `{type:"image", mimeType, data}` content block for validated raster PNG/JPEG/GIF/WebP files in the authenticated user's `~/output` that are at most 512 KiB. This avoids a second DNS/HTTP fetch for image inspection by ChatGPT. The root executor enforces regular-file and `O_NOFOLLOW` protections, verifies the extension and file magic, then reads at most 512 KiB. The MCP frontend strips inline bytes from text and `structuredContent` so the image is transmitted only once. The authorized Unix socket output ceiling is now 1 MiB, while requests, commands and upload limits remain unchanged. Larger images and other files remain URL-only. Full live HTTPS test verified that `iris_pca.png` arrived byte-identically in `ImageContent` and that larger images fall back to URL-only; client-side ChatGPT rendering of that image is still to be confirmed.
 - Public tool selection, `runCommand`, and consent still carry prompt-injection/destructive-command risks; restrict plugin sharing to trusted people and require approvals for high-impact actions.
 
