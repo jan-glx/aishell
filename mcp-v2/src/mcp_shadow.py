@@ -331,9 +331,10 @@ TOOL_SPECS = [
              'required': ['filename', 'content'], 'additionalProperties': False},
          read_only=False, destructive=True, open_world=False),
     dict(name='getFile', title='Get aishell output file', scope=FILES_SCOPE,
-         description=('Return a short-lived signed HTTPS download URL for one file located in '
-                      '~/output on the aishell server. The filename must be a basename '
-                      'without directories. Download links expire in 24 hours. Treat the URL as a bearer credential.'),
+         description=('Return a signed HTTPS download URL for a file in ~/output (basename only). '
+                      'For account-owned PNG, JPEG, GIF and WebP files up to 512 KiB, also return '
+                      'native MCP image content. Larger and other files are URL-only. '
+                      'Links expire in 24 hours. Treat the signed URL as a bearer credential.'),
          schema={'type': 'object', 'properties': {
              'filename': {'type': 'string', 'minLength': 1}},
              'required': ['filename'], 'additionalProperties': False},
@@ -372,7 +373,7 @@ def invoke_local_bridge(op: str, arguments: dict, access_token: str, web_session
             if not chunk:
                 break
             reply.extend(chunk)
-            if len(reply) > 185_000:
+            if len(reply) > (720_000 if op == 'getFile' else 185_000):
                 raise ValueError('Bridge response exceeds limit')
     if not reply.endswith(b'\n'):
         raise RuntimeError('Incomplete privileged bridge response')
@@ -779,6 +780,7 @@ class PublicToolDiscovery:
                         else:
                             async with self.bridge_slots:
                                 data = await asyncio.to_thread(invoke_local_bridge, tool_name, arguments, auth[7:])
+                        image = data.pop('_inline_image', None) if tool_name == 'getFile' else None
                         result = {
                             'isError': False,
                             'structuredContent': data,
@@ -786,6 +788,8 @@ class PublicToolDiscovery:
                                          data['message'] if tool_name == 'ping_aishell'
                                          else json.dumps(data, ensure_ascii=False)}],
                         }
+                        if image is not None:
+                            result['content'].append(image)
                     except Exception as exc:
                         logger.warning('Authorized tool %s failed: %s', tool_name, type(exc).__name__)
                         result = {'isError': True, 'content': [{'type': 'text', 'text':

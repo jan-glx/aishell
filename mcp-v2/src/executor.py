@@ -10,6 +10,7 @@ route is NOT installed into production nginx until a separate cutover.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import hmac
 import http.client
@@ -51,6 +52,8 @@ OPERATIONS = {
 MAX_FRAME = 100_000
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
+MAX_INLINE_IMAGE_BYTES = 512 * 1024
+MAX_FILE_REPLY_BYTES = 720_000
 DOWNLOAD_URL_TTL_SECONDS = 24 * 60 * 60
 DOWNLOAD_URL_CLOCK_SKEW_SECONDS = 10
 MAX_COMMAND_BYTES = 12_000
@@ -389,15 +392,36 @@ def fetch_openai_file(url: str) -> bytes:
         conn.close()
 
 
+def inline_image(fd: int, st, filename: str, user: Identity) -> dict | None:
+    # Use the already-authorized descriptor, never reopen a user-supplied path.
+    # Only embed files owned by the mapped account.
+    mime = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+            '.gif': 'image/gif', '.webp': 'image/webp'}.get(Path(filename).suffix.lower())
+    if not mime or st.st_uid != user.uid or not 0 < st.st_size <= MAX_INLINE_IMAGE_BYTES:
+        return None
+    with os.fdopen(os.dup(fd), 'rb') as stream:
+        payload = stream.read(MAX_INLINE_IMAGE_BYTES + 1)
+    if not payload or len(payload) > MAX_INLINE_IMAGE_BYTES:
+        return None
+    matches = {'image/png': payload.startswith(b'\x89PNG\r\n\x1a\n'),
+               'image/jpeg': payload.startswith(b'\xff\xd8\xff'),
+               'image/gif': payload.startswith((b'GIF87a', b'GIF89a')),
+               'image/webp': payload.startswith(b'RIFF') and payload[8:12] == b'WEBP'}
+    if not matches[mime]:
+        return None
+    return {'type': 'image', 'mimeType': mime, 'data': base64.b64encode(payload).decode('ascii')}
+
+
 def signed_download(config: Configuration, user: Identity, filename: str) -> dict:
     safe_filename(filename)
     dfd = directory_fd(user, 'output', create=False)
     try:
-        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
         try:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_DOWNLOAD_BYTES:
                 raise ValueError('Output is not a regular file <=64 MiB')
+            image = inline_image(fd, st, filename, user)
         finally:
             os.close(fd)
     finally:
@@ -408,8 +432,11 @@ def signed_download(config: Configuration, user: Identity, filename: str) -> dic
                          hashlib.sha256).hexdigest()
     url = (f'{config.public_download_prefix}/{quote(user.subject,safe="")}/'
            f'{quote(filename,safe="")}?{urlencode({"expires":expires,"signature":signature})}')
-    return {'openaiFileResponse': [url], 'expires_in_seconds': DOWNLOAD_URL_TTL_SECONDS,
-            'filename': filename, 'unix_user': user.username}
+    result = {'openaiFileResponse': [url], 'expires_in_seconds': DOWNLOAD_URL_TTL_SECONDS,
+              'filename': filename, 'unix_user': user.username}
+    if image is not None:
+        result['_inline_image'] = image
+    return result
 
 
 def dispatch(config: Configuration, user: Identity, op: str, arguments: dict, history: CommandHistory | None = None) -> dict:
@@ -459,6 +486,7 @@ def dispatch(config: Configuration, user: Identity, op: str, arguments: dict, hi
 class ExecutorHandler(socketserver.StreamRequestHandler):
     def handle(self):
         config = self.server.config
+        op = None
         uid = struct_ucred_uid(self.request)
         if uid not in config.permitted_uids:
             LOG.warning('Denied private executor socket connection (UID=%d)', uid)
@@ -483,7 +511,7 @@ class ExecutorHandler(socketserver.StreamRequestHandler):
             LOG.warning('Operation denied/failed: %s', type(exc).__name__)
             result = {'ok': False, 'error': type(exc).__name__ + ': ' + str(exc)[:350]}
         packed = json.dumps(result, ensure_ascii=False).encode('utf-8') + b'\n'
-        if len(packed) > 185_000:
+        if len(packed) > (MAX_FILE_REPLY_BYTES if op == 'getFile' else 185_000):
             packed = b'{"ok":false,"error":"Result too large"}\n'
         self.wfile.write(packed)
 
