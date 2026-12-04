@@ -881,7 +881,7 @@ class MCPHeaderNormalization:
 # Separate browser login sessions; never reuse ChatGPT OAuth bearer tokens.
 WEB_COOKIE = 'aishell_log_session'
 WEB_CSRF = 'aishell_log_csrf'
-WEB_SESSION_SECONDS = 8 * 3600
+WEB_SESSION_SECONDS = 30 * 24 * 3600
 
 
 def web_subject(session: str) -> str | None:
