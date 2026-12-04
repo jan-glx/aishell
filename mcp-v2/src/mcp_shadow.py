@@ -910,6 +910,9 @@ async def browser_log_page(request: Request):
         page = Path(__file__).with_name('log_viewer.html').read_text()
         csrf = html.escape(request.cookies.get(WEB_CSRF, ''))
         page = page.replace('__CSRF_TOKEN__', csrf)
+        page = page.replace('__CODEX_USAGE_LINK__',
+            '<a href="/command-log/codex-usage/">Codex usage</a>'
+            if web_subject(session) == 'local-aishell-owner' else '')
         return browser_headers(HTMLResponse(page), scripts=True)
     csrf = secrets.token_urlsafe(32)
     page = ("<h1>AIShell · command log</h1><p>Sign in with your AIShell account. "
@@ -1009,6 +1012,65 @@ async def browser_log_events(request: Request):
 async def browser_log_script(request: Request):
     return browser_headers(Response(Path(__file__).with_name('log_viewer.js').read_text(),
                                     media_type='application/javascript'))
+
+
+# Read-only dashboard for the owner of the server's Codex account.
+# Reuse the existing browser cookie, expiry, revocation and subject checks.
+CODEX_USAGE_DIR = Path(os.environ.get('AISHELL_CODEX_USAGE_DIR', '/var/www/' + (urlsplit(ORIGIN).hostname or 'mcp.example.com') + '/codex-usage'))
+CODEX_USAGE_FILES = {
+    'index.html': (CODEX_USAGE_DIR / 'index.html', 'text/html'),
+    'style.css': (CODEX_USAGE_DIR / 'style.css', 'text/css'),
+    'app.js': (CODEX_USAGE_DIR / 'app.js', 'application/javascript'),
+    'status.json': (Path('/var/lib/codex-usage/status.json'), 'application/json'),
+}
+
+
+def read_codex_usage():
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(35)
+        conn.connect('/run/codex-usage.sock')
+        chunks = bytearray()
+        while True:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            chunks.extend(chunk)
+            if len(chunks) > 8192:
+                raise ValueError('Usage response too large')
+        data = json.loads(chunks)
+        if not isinstance(data, dict) or 'updatedAt' not in data or 'windows' not in data:
+            raise ValueError('Invalid usage response')
+        return bytes(chunks)
+
+
+@mcp.custom_route('/command-log/codex-usage/', methods=['GET'])
+@mcp.custom_route('/command-log/codex-usage/{asset}', methods=['GET'])
+async def codex_usage_page(request: Request):
+    asset = request.path_params.get('asset', 'index.html')
+    subject = web_subject(request.cookies.get(WEB_COOKIE, ''))
+    if subject is None:
+        if asset == 'index.html':
+            return browser_headers(RedirectResponse('/command-log', status_code=303))
+        return browser_headers(PlainTextResponse('Sign in required', status_code=401))
+    if subject != 'local-aishell-owner':
+        return browser_headers(PlainTextResponse('Owner account required', status_code=403))
+    entry = CODEX_USAGE_FILES.get(asset)
+    if entry is None:
+        return browser_headers(PlainTextResponse('Not found', status_code=404))
+    path, media_type = entry
+    try:
+        if asset == 'status.json':
+            body = await asyncio.to_thread(read_codex_usage)
+        else:
+            body = path.read_bytes()
+    except (OSError, ValueError):
+        return browser_headers(PlainTextResponse('Usage unavailable', status_code=503))
+    response = browser_headers(Response(body, media_type=media_type))
+    response.headers['Content-Security-Policy'] = (
+        "default-src 'none'; script-src 'self'; connect-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+    response.headers['X-Robots-Tag'] = 'noindex, nofollow'
+    return response
 
 
 init_db()
