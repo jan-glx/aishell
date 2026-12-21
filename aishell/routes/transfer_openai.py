@@ -1,19 +1,11 @@
-from fastapi import Header, HTTPException, APIRouter
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import List
 import requests
 from pathlib import Path
-import os
-from openai import OpenAI
+from .auth import verify_token
 
-router = APIRouter()
-API_TOKEN = os.getenv("API_TOKEN", "supersecret")
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-
-if not OPENAI_API_KEY:
-    raise RuntimeError("OPENAI_API_KEY not set")
-
-client = OpenAI(api_key=OPENAI_API_KEY)
+router = APIRouter(dependencies=[Depends(verify_token)])
 
 class OpenAIFile(BaseModel):
     name: str
@@ -25,14 +17,11 @@ class TransferRequest(BaseModel):
     openaiFileIdRefs: List[OpenAIFile]
 
 @router.post("/transfer")
-def transfer_file(data: TransferRequest, authorization: str = Header(None)):
-    if authorization != f"Bearer {API_TOKEN}":
-        raise HTTPException(status_code=401, detail="Unauthorized")
+def transfer_file(data: TransferRequest):
+    input_path = Path.home() / "input"
+    input_path.mkdir(exist_ok=True)
 
-    output_path = Path.home() / "output"
-    output_path.mkdir(exist_ok=True)
-
-    file_ids = []
+    files = []
     for f in data.openaiFileIdRefs:
         print("Starting upload for", f.name)
         try:
@@ -42,17 +31,13 @@ def transfer_file(data: TransferRequest, authorization: str = Header(None)):
             print(f"Download failed for {f.name}: {e}")
             raise HTTPException(status_code=502, detail=f"Download failed: {f.name}")
 
-        file_path = output_path / f.name
+        file_path = input_path / f.name
         with open(file_path, "wb") as out_file:
             out_file.write(r.content)
 
-        try:
-            with open(file_path, "rb") as upload_file:
-                result = client.files.create(file=upload_file, purpose="assistants")
-                file_ids.append(result.id)
-        except Exception as e:
-            print(f"Upload failed for {file_path}: {e}")
-            continue
+        files.append({
+            "filename": f.name,
+            "path": f"~/input/{f.name}"
+        })
 
-    return {"file_ids": file_ids}
-
+    return {"files": files}

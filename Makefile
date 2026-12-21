@@ -2,7 +2,7 @@
 -include .env
 export
 
-.PHONY: setup venv build deploy deploy-service deploy-openapi deploy-static deploy-nginx deploy-logrotate deploy-tmux-cleanup test test-deploy-assets test-syntax test-uvicornapp test-deployed test-deployed-nginx status redeploy
+.PHONY: setup venv build deploy deploy-service deploy-openapi deploy-static deploy-nginx deploy-logrotate deploy-tmux-cleanup test test-deploy-assets test-syntax test-uvicornapp test-pytest test-deployed test-deployed-nginx status redeploy
 
 deploy: setup build deploy-service deploy-openapi deploy-static deploy-nginx deploy-logrotate deploy-tmux-cleanup
 
@@ -75,7 +75,7 @@ test-syntax: ../venv-aishell/touchfile
 	$(PYTHON) -c "import aishell"
 
 test-uvicornapp: ../venv-aishell/touchfile
-	timeout 6 $(PYTHON) -m uvicorn aishell:app --host 0.0.0.0 --port 8002 & \
+	@timeout 6 $(PYTHON) -m uvicorn aishell:app --host 0.0.0.0 --port 8002 & \
 	server_pid=$$! ; \
 	( \
 		for i in 1 2 3 4 5 ; do \
@@ -83,7 +83,7 @@ test-uvicornapp: ../venv-aishell/touchfile
 			sleep 1 ; \
 		done ; \
 		resp=$$(curl -sS --fail -X POST \
-			-H "Authorization: Bearer ${API_TOKEN}" \
+			-H "Authorization: Bearer $${API_TOKEN}" \
 			-H "Content-Type: application/json" \
 			-d '{"command":"echo Hello Jan"}' \
 			http://localhost:8002/execute) ; \
@@ -94,16 +94,16 @@ test-uvicornapp: ../venv-aishell/touchfile
 	)
 
 test-deployed-nginx: /etc/systemd/system/aishell.service /etc/nginx/sites-enabled/$(YOUR_DOMAIN)
-		resp=$$(curl -sS --fail -X POST \
-			-H "Authorization: Bearer ${API_TOKEN}" \
+	@resp=$$(curl -sS --fail -X POST \
+			-H "Authorization: Bearer $${API_TOKEN}" \
 			-H "Content-Type: application/json" \
 			-d '{"command":"echo Hello Jan"}' \
-			http://$(YOUR_DOMAIN)/execute) ; \
+			https://$(YOUR_DOMAIN)/execute) ; \
 		echo "$$resp" | grep -q "Hello Jan" || (echo "Test failed, response:" ; echo "$$resp" ; false) ; 
 
 test-deployed: /etc/systemd/system/aishell.service
-		resp=$$(curl -sS --fail -X POST \
-			-H "Authorization: Bearer ${API_TOKEN}" \
+	@resp=$$(curl -sS --fail -X POST \
+			-H "Authorization: Bearer $${API_TOKEN}" \
 			-H "Content-Type: application/json" \
 			-d '{"command":"echo Hello Jan"}' \
 			127.0.0.1:8000/execute) ; \
@@ -118,7 +118,11 @@ test-deploy-assets:
 	sed -i "s|ExecStart=/usr/local/bin/aishell-tmux-session-cleanup.sh|ExecStart=$(PWD)/deploy/aishell-tmux-session-cleanup.sh|" "$$tmpdir/aishell-tmux-session-cleanup.service" ; \
 	systemd-analyze verify "$$tmpdir/aishell-tmux-session-cleanup.service" "$$tmpdir/aishell-tmux-session-cleanup.timer" > /dev/null
 
-test: test-syntax test-deploy-assets test-uvicornapp
+test-pytest: build
+	$(PYTHON) -m pip install '.[test]'
+	$(PYTHON) -m pytest -q
+
+test: test-syntax test-deploy-assets test-uvicornapp test-pytest
 
 .PHONY: status
 status:

@@ -43,17 +43,23 @@ paths:
               schema:
                 type: object
                 properties:
-                  urls:
+                  files:
                     type: array
                     items:
-                      type: string
-                      format: uri
+                      type: object
+                      properties:
+                        filename:
+                          type: string
+                        path:
+                          type: string
 
   /download:
     get:
       operationId: getFile
       summary: Retrieve a previously uploaded file
       description: Returns a file from the output directory
+      security:
+        - bearerAuth: []
       parameters:
         - name: filename
           in: query

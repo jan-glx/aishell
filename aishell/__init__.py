@@ -1,19 +1,11 @@
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import FastAPI
 from .logging_middleware import LoggingMiddleware
-from fastapi.responses import HTMLResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from pathlib import Path
-import subprocess
-import os
-from .routes import upload, tmux, transfer_openai, transfer_endpoint, download_endpoint, execute, log 
+from .routes import tmux, transfer_openai, transfer_endpoint, download_endpoint, execute, log, google_oauth
 
 app = FastAPI()
 app.add_middleware(LoggingMiddleware)
-app.include_router(upload.router)
 app.include_router(tmux.router)
-
-API_TOKEN = os.getenv("API_TOKEN", "supersecret")  # Set this securely in env
 
 class CommandRequest(BaseModel):
     command: str
@@ -21,5 +13,8 @@ class CommandRequest(BaseModel):
 app.include_router(transfer_openai.router)
 app.include_router(transfer_endpoint.router)
 app.include_router(download_endpoint.router)
+app.include_router(download_endpoint.public_router)
 app.include_router(log.router)
 app.include_router(execute.router)
+
+app.include_router(google_oauth.router)
